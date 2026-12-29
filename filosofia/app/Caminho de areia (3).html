@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Caminho de areia</title>
+<meta name="claude:search" content="Fundo animado em 3D, sem textos, para vídeos narrados. Uma esfera de luz percorre um caminho sinuoso entre dunas etéreas geradas sem fim. Um botão grava a narração pelo microfone e exporta a cena em vídeo com o áudio.">
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden;background:linear-gradient(#120d2b,#8a4d46 45%,#22122a)}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation;object-fit:cover}
+#b{position:fixed;left:50%;bottom:calc(32px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);width:68px;height:68px;border-radius:50%;border:1px solid #fff6;background:#0008;color:#fff;display:grid;place-items:center;cursor:pointer;transition:opacity .4s}
+#b.off{opacity:0;pointer-events:none}
+#b.rec{background:#c62f3d}
+#b .d,#b.save .m{display:none}#b.save .d{display:block}
+#msg{position:fixed;left:16px;right:16px;top:calc(16px + env(safe-area-inset-top,0px));padding:12px;border-radius:12px;background:#000c;color:#fff;font:14px/1.4 system-ui,sans-serif;text-align:center}
+#msg[hidden]{display:none}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Esfera de luz viajando pelas dunas"></canvas>
+<button id="b" aria-label="Gravar"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g class="m"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></g><path class="d" d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg></button>
+<div id="msg" role="status" hidden></div>
+<script>
+const c=document.getElementById('c'),g=c.getContext('webgl',{antialias:true});
+const G=`precision highp float;
+uniform vec3 cam,orb;uniform vec2 rot,foc,res,sc;uniform float t,pl,m;
+float hs(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+1.),f.x),f.y);}
+float px(float z){return 3.*sin(z*.09)+1.8*sin(z*.041+2.);}
+float gh(vec2 p){float e=smoothstep(1.3,9.,abs(p.x-px(p.y)));float a=1.-abs(2.*ns(p*.11)-1.);
+return e*(a*a*3.6+ns(p*.31)*.6)+ns(p*.7)*.07;}
+vec4 proj(vec3 w){vec3 v=w-cam;float a=cos(rot.x),b=sin(rot.x),d=cos(rot.y),e=sin(rot.y);
+v.xz=vec2(v.x*a-v.z*b,v.x*b+v.z*a);v.yz=vec2(v.y*d+v.z*e,v.z*d-v.y*e);
+return vec4(v.xy*foc,v.z*1.002-.2,v.z);}
+vec3 hor(){return mix(vec3(.82,.45,.37),vec3(.27,.40,.65),m);}
+vec3 lum(){return mix(vec3(1.,.72,.40),vec3(.50,.86,1.),m);}
+`;
+const quad='attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}';
+function prog(v,f){
+ const p=g.createProgram();
+ for(const [y,s] of [[g.VERTEX_SHADER,v],[g.FRAGMENT_SHADER,f]]){
+  const x=g.createShader(y);g.shaderSource(x,G+s);g.compileShader(x);g.attachShader(p,x)}
+ g.bindAttribLocation(p,0,'a');g.linkProgram(p);
+ const U={};for(const k of ['cam','orb','rot','foc','res','sc','t','pl','m'])U[k]=g.getUniformLocation(p,k);
+ return{p,U};
+}
+function buf(d,type=g.ARRAY_BUFFER){const b=g.createBuffer();g.bindBuffer(type,b);g.bufferData(type,d,g.STATIC_DRAW);return b}
+
+if(g){
+const sky=prog(quad,`void main(){
+ vec2 u=gl_FragCoord.xy/res*2.-1.;float y=u.y-foc.y*tan(rot.y);
+ vec3 top=mix(vec3(.06,.045,.16),vec3(.012,.025,.09),m);
+ vec3 col=mix(hor(),top,pow(clamp(y/.85,0.,1.),.65));
+ col+=lum()*.28*exp(-length(vec2(u.x*1.3,y*3.5))*2.2);
+ col+=lum()*.035*sin(y*34.+2.*sin(u.x*2.5+t*.12)+t*.2)*exp(-abs(y)*5.);
+ col+=(hs(gl_FragCoord.xy)-.5)/150.;
+ gl_FragColor=vec4(col,1);}`);
+const land=prog(`attribute vec2 a;varying vec3 w,n;void main(){
+ float x=cam.x+a.x*(8.+45.*a.x*a.x),z=cam.z-1.+a.y*(18.+66.*a.y*a.y);
+ float h=gh(vec2(x,z));
+ n=normalize(vec3(h-gh(vec2(x+.2,z)),.2,h-gh(vec2(x,z+.2))));
+ w=vec3(x,h,z);gl_Position=proj(w);}`,
+`varying vec3 w,n;void main(){
+ float dist=length(w-cam);
+ float rip=cos(w.z*6.5+w.x*2.4+ns(w.xz*.45)*7.)*exp(-dist*.085);
+ vec3 N=normalize(n+vec3(.13,0,.33)*rip);
+ float dif=max(dot(N,normalize(vec3(-.75,.38,.3))),0.);
+ vec3 col=mix(mix(vec3(.12,.065,.16),vec3(.025,.05,.14),m),mix(vec3(.78,.44,.32),vec3(.30,.45,.70),m),dif);
+ float dx=w.x-px(w.z);col+=lum()*.05*exp(-dx*dx*.7);
+ vec3 L=orb-w;float d2=dot(L,L);
+ col+=lum()*max(dot(N,normalize(L)),0.)*(1.8+2.5*pl)/(1.+d2*.55);
+ col=mix(col,hor(),1.-exp(-dist*dist*.00065));
+ col+=(hs(gl_FragCoord.xy)-.5)/150.;
+ gl_FragColor=vec4(col,1);}`);
+const dots=prog(`attribute vec3 a;varying float al;void main(){
+ vec3 w;float size;
+ if(a.y<3.){
+  float k=a.x/500.,z=orb.z-k*8.,s=a.y*2.094+z*2.6-t*2.;
+  w=vec3(px(z)+.6*sin(z*.6),1.1+.35*sin(z*.45),z)+vec3(cos(s),sin(s),0)*.3*sin(k*3.14159);
+  size=mix(.17,.015,sqrt(k));al=pow(1.-k,1.6)*.3;
+ }else{
+  float z=cam.z+1.+mod(a.x*.137+t*.3-cam.z,26.),x=px(z)+(a.z-.5)*13.+.4*sin(t*.7+a.x);
+  w=vec3(x,gh(vec2(x,z))+.05+fract(a.z*17.)*.45,z);
+  size=.016;al=.45*smoothstep(27.,14.,z-cam.z);
+ }
+ gl_Position=proj(w);
+ gl_PointSize=max(1.,size*foc.y*res.y*.5/max(gl_Position.w,.3));}`,
+`varying float al;void main(){
+ float r=length(gl_PointCoord-.5)*2.;
+ gl_FragColor=vec4(lum()*al*(1.+pl)*smoothstep(1.,0.,r),1);}`);
+const glow=prog(quad,`void main(){
+ float r=length(gl_FragCoord.xy-sc)/min(res.x,res.y);
+ vec3 col=lum()*(exp(-r*17.)*.85+exp(-r*4.5)*.2)*(1.+1.4*pl);
+ col+=vec3(1,.97,.92)*smoothstep(.033,.014,r);
+ gl_FragColor=vec4(col,1);}`);
+
+const q=buf(new Float32Array([-1,-1,3,-1,-1,3]));
+const X=200,Z=240,V=[],I=[];
+for(let j=0;j<=Z;j++)for(let i=0;i<=X;i++)V.push(i/X*2-1,j/Z);
+for(let j=0;j<Z;j++)for(let i=0;i<X;i++){const k=j*(X+1)+i;I.push(k,k+1,k+X+1,k+1,k+X+2,k+X+1)}
+const vb=buf(new Float32Array(V)),ib=buf(new Uint16Array(I),g.ELEMENT_ARRAY_BUFFER);
+const D=[];
+for(let i=0;i<1400;i++)D.push(i,3,Math.random());
+const db=buf(new Float32Array(D));
+
+let W,H;
+let rec=null;
+const size=()=>{if(rec)return;
+ const d=Math.min(devicePixelRatio||1,1920/Math.max(innerWidth,innerHeight));
+ W=c.width=2*Math.round(innerWidth*d/2);H=c.height=2*Math.round(innerHeight*d/2);g.viewport(0,0,W,H)};
+addEventListener('resize',size);size();
+const px=z=>3*Math.sin(z*.09)+1.8*Math.sin(z*.041+2);
+const t0=performance.now();let pulse=-99,next=22;
+
+function use(P,b,n,u){
+ g.useProgram(P.p);g.bindBuffer(g.ARRAY_BUFFER,b);
+ g.enableVertexAttribArray(0);g.vertexAttribPointer(0,n,g.FLOAT,false,0,0);
+ for(const k in u){const l=P.U[k],v=u[k];if(l)v.length?g['uniform'+v.length+'fv'](l,v):g.uniform1f(l,v)}
+}
+(function frame(){
+ const t=(performance.now()-t0)/1000;
+ if(t>next){pulse=t;next=t+18+Math.random()*10}
+ const age=t-pulse,pl=age<4?Math.sin(Math.PI*age/4)**2:0;
+ const cz=t*2.3,oz=cz+8.5;
+ const cam=[px(cz+3.5),3+.25*Math.sin(t*.17),cz];
+ const orb=[px(oz)+.6*Math.sin(oz*.6),1.1+.35*Math.sin(oz*.45),oz];
+ const yaw=Math.atan2(orb[0]-cam[0],8.5)*.65,pitch=.19;
+ const k=1.25*Math.sqrt(W*H),foc=[k/W,k/H];
+ let x=orb[0]-cam[0],y=orb[1]-cam[1],z=8.5;
+ [x,z]=[x*Math.cos(yaw)-z*Math.sin(yaw),x*Math.sin(yaw)+z*Math.cos(yaw)];
+ [y,z]=[y*Math.cos(pitch)+z*Math.sin(pitch),z*Math.cos(pitch)-y*Math.sin(pitch)];
+ const sc=[(x*foc[0]/z+1)*W/2,(y*foc[1]/z+1)*H/2];
+ const u={cam,orb,rot:[yaw,pitch],foc,res:[W,H],sc,t,pl,m:.5-.5*Math.cos(t*.045)};
+
+ g.disable(g.DEPTH_TEST);g.disable(g.BLEND);g.depthMask(true);g.clear(g.DEPTH_BUFFER_BIT);
+ use(sky,q,2,u);g.drawArrays(g.TRIANGLES,0,3);
+ g.enable(g.DEPTH_TEST);
+ use(land,vb,2,u);g.bindBuffer(g.ELEMENT_ARRAY_BUFFER,ib);g.drawElements(g.TRIANGLES,I.length,g.UNSIGNED_SHORT,0);
+ g.enable(g.BLEND);g.blendFunc(g.ONE,g.ONE);g.depthMask(false);
+ use(dots,db,3,u);g.drawArrays(g.POINTS,0,D.length/3);
+ g.disable(g.DEPTH_TEST);
+ use(glow,q,2,u);g.drawArrays(g.TRIANGLES,0,3);
+ requestAnimationFrame(frame);
+})();
+
+const awake=()=>navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{});
+const b=document.getElementById('b'),msg=document.getElementById('msg');
+let pending=null,hide,starting=false;
+const say=x=>{msg.textContent=x;msg.hidden=false;setTimeout(()=>msg.hidden=true,8000)};
+const show=()=>{b.classList.remove('off');clearTimeout(hide);if(!pending)hide=setTimeout(()=>b.classList.add('off'),4000)};
+const icon=()=>{b.classList.toggle('rec',!!rec);b.classList.toggle('save',!!pending);
+ b.setAttribute('aria-label',pending?'Salvar vídeo':rec?'Parar e exportar':'Gravar')};
+async function save(){
+ if(!pending)return;
+ try{
+  const dl=window.claude&&await claude.use('downloads');
+  if(dl)await dl.save({filename:pending.name,data:pending.blob});
+  else if(!window.claude){const l=document.createElement('a');l.href=URL.createObjectURL(pending.blob);l.download=pending.name;l.click()}
+  else throw 0;
+  pending=null;
+ }catch(e){say('O vídeo ainda não foi salvo. Toque no botão para tentar de novo.')}
+ icon();show();
+}
+async function record(){
+ let mic;
+ try{
+  mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true,sampleRate:48000,channelCount:2}});
+  const type=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(x=>MediaRecorder.isTypeSupported(x));
+  const stream=new MediaStream([...c.captureStream(30).getVideoTracks(),...mic.getAudioTracks()]);
+  const r=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:16e6,audioBitsPerSecond:256000}),parts=[];
+  r.ondataavailable=e=>e.data.size&&parts.push(e.data);
+  r.onstop=()=>{stream.getTracks().forEach(x=>x.stop());
+   pending={blob:new Blob(parts,{type:r.mimeType}),name:'narracao-'+Date.now()+(r.mimeType.includes('mp4')?'.mp4':'.webm')};
+   rec=null;size();icon();show();save()};
+  r.start(1000);rec=r;icon();clearTimeout(hide);b.classList.add('off');
+ }catch(e){
+  mic&&mic.getTracks().forEach(x=>x.stop());
+  say('Não deu para gravar. Se acabou de permitir o microfone, toque de novo. No app do Claude, abra o link no Chrome ou Safari.');
+ }
+}
+b.onclick=async()=>{
+ awake();
+ if(pending)return save();
+ if(rec)return rec.state!=='inactive'&&rec.stop();
+ if(!starting){starting=true;await record();starting=false}
+};
+c.addEventListener('click',()=>{
+ awake();show();
+ const el=document.documentElement;
+ if(!rec&&!document.fullscreenElement&&el.requestFullscreen)el.requestFullscreen().catch(()=>{});
+});
+awake();show();
+}
+</script>
+</body>
+</html>
